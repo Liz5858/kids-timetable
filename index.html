@@ -1,3 +1,4 @@
+<!doctype html><html lang="ko"><meta charset="UTF-8">
 <title>우리 아이 시간표</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -704,6 +705,41 @@
     opacity: 1;
     transform: translateX(-50%) translateY(0);
   }
+
+#modes{margin-bottom:14px;background:var(--surface);box-shadow:var(--shadow)}
+#modes button[aria-pressed=true],#vac .primary,#editor .primary{background:var(--school);color:white}
+#modes #holidayMode[aria-pressed=true],#vac .primary,#editor .primary{background:#08786e}
+#vac,#editor{font-size:14px;--accent:var(--custom)}
+:is(#vac,#editor) :is(button,input,select){font:inherit;color:inherit;background:var(--surface);border:1px solid var(--border);border-radius:11px;min-width:0;padding:9px;min-height:40px}
+:is(#vac,#editor) button{cursor:pointer;font-weight:600}
+:is(#vac,#editor) button:disabled{opacity:.35;cursor:default}
+.vrow{display:flex;align-items:center;gap:6px;margin:10px 0}
+.vrow>*{flex:1;min-width:0}
+#vac .compact{flex:none}
+#vac .vbar{background:var(--surface-2);padding:4px;border-radius:13px}
+#vac .vbar button{background:transparent;border:none;color:var(--text-muted)}
+#vac .vbar .on{background:var(--surface);color:var(--accent);box-shadow:var(--shadow)}
+#vac small{color:var(--text-muted);display:block;font-size:12px}
+.vcard,#editor{padding:15px;background:var(--surface);color:var(--text);border:0;border-radius:18px;box-shadow:var(--shadow)}
+#vac .cal{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:3px;padding:6px}
+.cal b{text-align:center;padding:8px 0;color:var(--text-muted);font-size:12px}
+#vac .cal button{padding:4px 1px;display:flex;flex-direction:column;align-items:center;gap:3px;min-height:65px;border-color:transparent;border-top-color:var(--border);border-radius:7px;font-size:13px}
+#vac .cal .chosen{background:var(--custom-soft);border-color:var(--accent)}
+#vac .cal .today{color:var(--now)}
+#vac .cal span{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;border-radius:5px;padding:3px 1px}
+#vac .entry{width:100%;text-align:left;border:0;border-left:4px solid var(--tone);margin-bottom:7px;padding:12px;overflow-wrap:anywhere}
+#vac .entry strong{display:block;margin-top:4px;font-size:16px}
+#vac .entry small{margin-top:4px}
+#vac .empty{text-align:center;padding:32px 8px;color:var(--text-muted)}
+#editor{width:min(94%,425px);max-height:92dvh}
+#editor::backdrop{background:#101a325c}
+#editor label{display:block;font-size:13px;margin:10px 0}
+#editor :is(input,select){display:block;width:100%;margin-top:5px;font-size:16px}
+#editor input[type=checkbox]{min-height:18px;accent-color:#08786e}
+#editor .days label{text-align:center}
+#editor .remove{color:var(--danger)}
+#editor h2{margin:0;font-size:20px}
+#editor [hidden],#vac[hidden],#term[hidden]{display:none}
 </style>
 
 <div id="pageRoot">
@@ -711,6 +747,11 @@
     <h1>📚 우리 아이 시간표</h1>
     <span class="subtitle" id="todayLabel"></span>
   </header>
+<nav class="view-switch" id="modes" aria-label="시간표 선택">
+<button id="schoolMode">🏫 학기 중</button><button id="holidayMode">🌴 방학</button></nav>
+<section id="vac" hidden></section>
+<dialog id="editor"><form></form></dialog>
+<div id="term">
 
   <div class="view-switch" id="viewSwitch" role="tablist" aria-label="보기 방식">
     <button type="button" id="switch-day" role="tab" aria-selected="true">📋 요일별</button>
@@ -778,7 +819,7 @@
     </div>
   </div>
 
-  <div class="toast" id="toast"></div>
+  </div><div class="toast" id="toast"></div>
 </div>
 
 <script type="application/json" id="schedule-data">[
@@ -1414,5 +1455,181 @@
   renderAll();
   switchView(savedView === "week" ? "week" : "day");
   initCapability();
+})();
+</script>
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const root = $('vac'), modal = $('editor'), form = modal.querySelector('form');
+  const key = 'kidsHolidays_v1';
+  const pad = n => String(n).padStart(2,'0');
+  const iso = d => [d.getFullYear(),pad(d.getMonth()+1),pad(d.getDate())].join('-');
+  const date = s => new Date(s+'T12:00:00');
+  const shift = (s,n) => {const d=date(s); d.setDate(d.getDate()+n); return iso(d)};
+  const wd = s => (date(s).getDay()+6)%7;
+  const monday = s => shift(s,-wd(s));
+  const today = iso(new Date());
+  const labels = [...'월화수목금'];
+  const colors = ['school','jump','neulbom','rise','ballet','custom'];
+  const esc = s => String(s??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('"','&quot;');
+  const short = s => s.slice(5).replace('-','/');
+  const caption = s => short(s)+' ('+labels[wd(s)]+')';
+  const read = k => {try{return localStorage.getItem(k)}catch{return null}};
+  const remember = (k,v) => {try{localStorage.setItem(k,v)}catch{}};
+  let state;
+  try { state=JSON.parse(read(key)) || {list:[]} }
+  catch { $('holidayMode').onclick=()=>alert('방학 데이터를 읽을 수 없어요.'); return }
+  let view=read('kidsHolidayView')||'month', focus, period;
+  function save(next){
+    try {localStorage.setItem(key,JSON.stringify(next))}
+    catch {alert('저장하지 못했어요. 브라우저 저장 공간을 확인해 주세요.');return}
+    state=next;
+    modal.close();
+    render();
+  }
+  function mode(holiday){
+    $('term').hidden=holiday;
+    root.hidden=!holiday;
+    $('schoolMode').setAttribute('aria-pressed',!holiday);
+    $('holidayMode').setAttribute('aria-pressed',holiday);
+    remember('kidsMode',holiday?'holiday':'school');
+    if(holiday) render();
+  }
+  $('schoolMode').onclick=()=>mode(false);
+  $('holidayMode').onclick=()=>mode(true);
+  function weekdays(a,b){
+    const result=[];
+    for(let s=a;s<=b;s=shift(s,1)) if(wd(s)<5) result.push(s);
+    return result;
+  }
+  function btn(action,title,cls='',extra=''){
+    return '<button type="button" data-act="'+action+'" class="'+cls+'" '+extra+'>'+title+'</button>';
+  }
+  const row = content=>'<div class="vrow">'+content+'</div>';
+  const tone = e => 'var(--'+e.color+')';
+  function render(){
+    period=state.list.find(p=>p.id===state.current)||state.list[0];
+    if(!period){
+      root.innerHTML='<div class="vcard empty"><div style="font-size:40px">🌴</div><h3>첫 방학을 만들어 보세요</h3><p>방학 이름과 시작일, 종료일을 정해주세요.</p>'+btn('new','＋ 새 방학 만들기','primary')+'</div>';
+      return;
+    }
+    const p=period, days=weekdays(p.a,p.b);
+    if(!focus)focus=read('holidayFocus'+p.id);
+    if(!days.includes(focus)) focus=days.find(s=>s>=today)||days.at(-1);
+    remember('holidayFocus'+p.id,focus);
+    const month=view==='month', daily=view==='day';
+    const group=s=>month?s.slice(0,7):monday(s);
+    const visible=days.filter(s=>group(s)===group(focus));
+    const prev=days[days.indexOf(visible[0])-1], next=days[days.indexOf(visible.at(-1))+1];
+    const first=month?monday(focus.slice(0,8)+'01'):monday(focus);
+    const title=month?focus.slice(0,4)+'년 '+Number(focus.slice(5,7))+'월':short(first)+' – '+short(shift(first,4));
+    const entries=s=>p.events.filter(e=>e.dates.includes(s)).sort((a,b)=>a.start.localeCompare(b.start));
+    let html=row('<select id="choosePeriod" aria-label="방학 선택">'+state.list.map(x=>'<option value="'+x.id+'" '+(p===x?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select>'+btn('manage','관리','compact')+btn('new','＋ 방학','compact'))+
+      '<small>'+p.a+' ~ '+p.b+' · 평일만 표시</small>'+
+      '<div class="vrow vbar">'+['month','week','day'].map((v,i)=>btn(v,['월간','주간','요일별'][i],view===v?'on':'')).join('')+'</div>'+
+      row(btn(prev||'','‹','compact',prev?'aria-label="이전"':'disabled')+'<strong style="text-align:center;font-size:16px">'+title+'</strong>'+btn(next||'','›','compact',next?'aria-label="다음"':'disabled'));
+    html+='<div class="cal vcard">'+labels.map(l=>'<b>'+l+'</b>').join('');
+    const last=month?iso(new Date(date(focus).getFullYear(),date(focus).getMonth()+1,0,12)):shift(first,4);
+    for(const s of weekdays(first,last)){
+      if(month&&group(s)!==group(focus)){html+='<i></i>';continue}
+      const items=entries(s);
+      const chips=items.map(e=>'<span style="background:var(--'+e.color+'-soft);color:'+tone(e)+'">'+(month?'':e.start+'<br>')+esc(e.name)+'</span>');
+      html+=btn(s,Number(s.slice(-2))+(daily?(items.length?'<small>'+items.length+'건</small>':''):month?chips.slice(0,2).join('')+(chips.length>2?'+'+(chips.length-2):''):chips.join('')),
+        (s===focus?'chosen ':'')+(s===today?'today':''),visible.includes(s)?'aria-label="'+caption(s)+'"':'disabled');
+    }
+    html+='</div>'+row('<strong>'+caption(focus)+'</strong>'+(days.includes(today)?btn(today,'오늘','compact'):'')+btn('add','＋ 일정 추가','primary compact'));
+    html+=entries(focus).map(e=>btn('edit'+p.events.indexOf(e),e.start+' – '+e.end+' · '+e.repeat+'<strong>'+esc(e.name)+'</strong><small>'+esc(e.note)+'</small>','entry','style="--tone:'+tone(e)+'"')).join('')||'<div class="vcard empty">등록된 일정이 없어요.</div>';
+    root.innerHTML=html;
+    $('choosePeriod').onchange=e=>{focus=null;save({...state,current:e.target.value})};
+  }
+  root.onclick=e=>{
+    const a=e.target.closest('button')?.dataset.act;
+    if(!a)return;
+    if(a==='new'||a==='manage')return editPeriod(a==='manage'?period:null);
+    if(a==='add'||a.startsWith('edit'))return editEvent(a==='add'?null:period.events[+a.slice(4)]);
+    if(['month','week','day'].includes(a)){view=a;remember('kidsHolidayView',view)}
+    else focus=a;
+    render();
+  };
+
+  const field=(label,k,v='',type='text',attrs='required')=>'<label>'+label+'<input name="'+k+'" type="'+type+'" value="'+esc(v)+'" '+attrs+'></label>';
+  function select(label,k,options,value){
+    return '<label>'+label+'<select name="'+k+'">'+options.map((o,i)=>'<option '+(o===value?'selected':'')+'>'+o+'</option>').join('')+'</select></label>';
+  }
+  function openForm(title,content,submit,remove){
+    form.innerHTML='<h2>'+title+'</h2>'+content+row((remove?btn('delete','삭제','remove'):'')+btn('cancel','취소')+'<button class="primary">저장</button>');
+    form.onsubmit=e=>{e.preventDefault();submit(Object.fromEntries(new FormData(form)))};
+    form.onclick=e=>{
+      if(e.target.dataset.act==='cancel')modal.close();
+      if(e.target.dataset.act==='delete'&&remove)remove();
+    };
+    modal.showModal();
+  }
+  function editPeriod(p){
+    const bounds='required min="1900-01-01" max="9999-12-30"';
+    openForm(p?'방학 관리':'새 방학 만들기',field('방학 이름','name',p?.name,'text','required maxlength="40" placeholder="예: 겨울방학"')+
+      field('시작일','a',p?.a||today,'date',bounds)+field('종료일','b',p?.b||shift(today,30),'date',bounds),v=>{
+      if(!v.name.trim())return alert('방학 이름을 입력해 주세요.');
+      if(v.a>v.b||date(v.b)-date(v.a)>366*86400000||!weekdays(v.a,v.b).length)return alert('평일이 포함된 1년 이내의 기간을 선택해 주세요.');
+      if(p?.events.some(e=>e.dates.some(s=>s<v.a||s>v.b)))return alert('새 기간 밖에 있는 일정을 먼저 옮기거나 삭제해 주세요.');
+      const item={id:Date.now().toString(),events:[],...p,...v};
+      if(!p)focus=null;
+      save({current:item.id,list:p?state.list.map(x=>x===p?item:x):[item,...state.list]});
+    },p?()=>{if(confirm(p.name+' 방학과 모든 일정을 삭제할까요?'))save({list:state.list.filter(x=>x!==p)})}:null);
+  }
+  function editEvent(e){
+    const p=period, f=form.elements;
+    const scopes=['이번 일정만','이번 일정부터 이후 일정','전체 반복 일정'];
+    const repeats=['하루만','매일','특정 요일 반복','연속된 기간'];
+    const palette=['파랑','초록','보라','주황','분홍','청록'];
+    const bounds='required min="'+p.a+'" max="'+p.b+'"';
+    const scope=()=>f.scope?scopes.indexOf(f.scope.value):0;
+    const targets=()=>e?.dates.filter(s=>scope()===2||s===focus||(scope()===1&&s>focus))||[];
+    function commit(item){
+      const cut=targets();
+      const events=p.events.flatMap(x=>{
+        if(x!==e)return [x];
+        const dates=x.dates.filter(s=>!cut.includes(s));
+        return dates.length?[{...x,dates}]:[];
+      });
+      if(item){events.push(item);if(!item.dates.includes(focus))focus=item.dates[0]}
+      save({...state,list:state.list.map(x=>x===p?{...x,events}:x)});
+    }
+    openForm(e?'일정 수정':'일정 추가',
+      (e?.dates.length>1?select('수정·삭제 범위','scope',scopes):'')+
+      field('일정 이름','name',e?.name,'text','required maxlength="40"')+
+      row(field('시작 시간','start',e?.start||'10:00','time')+field('종료 시간','end',e?.end||'11:00','time'))+
+      select('반복 설정 · 평일 기준','repeat',repeats)+
+      field('시작일','a',focus,'date',bounds)+field('종료일','b',p.b,'date',bounds)+
+      '<div class="vrow days">'+labels.map((l,i)=>'<label>'+l+'<input type="checkbox" name="days" value="'+i+'"></label>').join('')+'</div>'+
+      select('색상','color',palette,palette[colors.indexOf(e?.color)])+field('메모','note',e?.note,'text','maxlength="250"'),v=>{
+        if(!v.name.trim()||v.start>=v.end)return alert('일정 이름과 시작·종료 시간을 확인해 주세요.');
+        const chosen=new FormData(form).getAll('days').map(Number);
+        const rule=JSON.stringify([v.a,v.b,v.repeat,chosen]);
+        const dates=e&&rule===initial?targets():weekdays(v.a,v.repeat===repeats[0]?v.a:v.b).filter(s=>v.repeat!==repeats[2]||chosen.includes(wd(s)));
+        if(!dates.length)return alert('기간과 반복 요일을 확인해 주세요. 평일을 하나 이상 선택해 주세요.');
+        if(e&&dates.some(s=>e.dates.includes(s)&&!targets().includes(s)))return alert('수정 범위 밖의 반복 일정과 날짜가 겹쳐요.');
+        commit({name:v.name,start:v.start,end:v.end,note:v.note,color:colors[palette.indexOf(v.color)],repeat:v.repeat,dates});
+      },e?()=>{if(confirm(scopes[scope()]+' 삭제할까요?'))commit(null)}:null);
+    let initial;
+    const update=()=>{
+      f.b.disabled=f.repeat.selectedIndex===0;
+      f.b.parentElement.hidden=f.b.disabled;
+      form.querySelector('.days').hidden=f.repeat.selectedIndex!==2;
+    };
+    function resetRange(){
+      const dates=e?targets():[focus];
+      f.a.value=dates[0];f.b.value=e?dates.at(-1):p.b;
+      f.repeat.value=scope()?e.repeat:repeats[0];
+      const chosen=[...new Set(dates.map(wd))].sort();
+      for(const box of f.days)box.checked=chosen.includes(+box.value);
+      initial=JSON.stringify([f.a.value,f.b.value,f.repeat.value,chosen]);
+      update();
+    }
+    if(f.scope)f.scope.onchange=resetRange;
+    f.repeat.onchange=update;
+    resetRange();
+  }
+  mode(read('kidsMode')==='holiday');
 })();
 </script>
